@@ -75,6 +75,11 @@ input[type=file]{font-size:16px;max-width:100%}
 .ok{background:var(--leaf2);color:#0f6b40;border-radius:16px;padding:12px 14px;margin:10px 0;font-weight:700}
 .warn{background:var(--coral2);color:#9c2a20;border-radius:16px;padding:12px 14px;margin:10px 0}
 .key{background:var(--sun2);border-radius:16px;padding:12px 14px;margin:10px 0}
+.fbk{background:#f1ecff;border:2px solid #d6c9ff;border-radius:16px;padding:12px 14px;margin:12px 0}
+.fbk .fbh{font-size:18px;margin-bottom:4px}.fbk .fbt{background:#fff;border-radius:12px;padding:10px 12px;margin-top:8px;font-size:19px;line-height:1.6;overflow-wrap:anywhere}
+.fbk .fbt div{white-space:pre-wrap;unicode-bidi:plaintext}
+.fbtag{position:absolute;top:4px;right:6px;font-size:16px}.day{position:relative}
+.fbon{background:#f1ecff;border-radius:12px;padding:8px 12px;margin:8px 0;font-size:15px}
 img.prev{max-width:100%;border-radius:14px;margin-top:8px}
 audio{width:100%;margin-top:8px}
 .center{text-align:center}.huge{font-size:72px;margin:8px 0}
@@ -172,31 +177,87 @@ function calendarCard(cal) {
 }
 
 /* ---------- login: class, then name (same as before) ---------- */
+/* ---------- private teacher feedback (family link …/#k=KEY) ----------
+   The key stays only in this tab (sessionStorage) and is forgotten on "Not you?" or when the tab closes.
+   Notes are never stored on the phone. The server decides whose notes to return from the key alone. */
+var FB = { key: null, cls: null, name: null, idx: [] };
+function fbClear() { FB = { key: null, cls: null, name: null, idx: [] }; try { sessionStorage.removeItem('ee_fb'); } catch (e) {} }
+function fbSave() { try { sessionStorage.setItem('ee_fb', JSON.stringify({ k: FB.key, c: FB.cls, n: FB.name })); } catch (e) {} }
+function fbRestore() { try { var o = JSON.parse(sessionStorage.getItem('ee_fb') || 'null'); if (o && o.k) { FB.key = o.k; FB.cls = o.c; FB.name = o.n; } } catch (e) {} }
+function fbOn() { return !!(FB.key && FB.cls === S.cls && FB.name === S.name); }
+function fbFromUrl() {
+  var m = /[#&]k=([a-f0-9]{64})\b/.exec(location.hash || '');
+  if (location.hash) { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {} }
+  return m ? m[1] : null;
+}
+function lineDivs(text) {
+  var box = document.createElement('div'); box.className = 'fbt';
+  String(text).replace(/\r\n?/g, '\n').split('\n').forEach(function (line) {
+    var d = document.createElement('div'); d.setAttribute('dir', 'auto');
+    d.textContent = line === '' ? '\u00a0' : line; box.appendChild(d);
+  });
+  return box;
+}
+function renderFeedback(list) {
+  var host = document.getElementById('fb'); if (!host) return;
+  host.textContent = '';
+  (list || []).forEach(function (f) {
+    if (!f || !String(f.note || '').trim()) return;           // blank notes stay hidden
+    var card = document.createElement('div'); card.className = 'fbk';
+    var h = document.createElement('div'); h.className = 'fbh';
+    h.innerHTML = '💬 <b>Teacher feedback</b> · <span dir="rtl" lang="ar">ملاحظات المعلم</span>';
+    var when = document.createElement('div'); when.className = 'mute'; when.setAttribute('dir', 'ltr');
+    when.textContent = 'For the work you sent: ' + f.sent;
+    card.appendChild(h); card.appendChild(when); card.appendChild(lineDivs(f.note));
+    host.appendChild(card);
+  });
+}
+function loadFeedback(taskId) {
+  if (!fbOn()) return;
+  var k = FB.key, who = S.cls + '|' + S.name;
+  call('getFeedback', k, taskId).then(function (list) {
+    if (!fbOn() || FB.key !== k || S.cls + '|' + S.name !== who || !S.task || S.task.id !== taskId) return;   // user or task changed meanwhile
+    renderFeedback(list);
+  }).catch(function () {});
+}
+
 function start() {
+  var k = fbFromUrl();
+  if (k) {
+    fbClear(); $app.innerHTML = spinner();
+    return call('checkFamilyLink', k).then(function (s) {
+      FB.key = k; FB.cls = s.cls; FB.name = s.name; fbSave();
+      S.cls = s.cls; S.name = s.name; remember(); loadHome();
+    }).catch(function () { fbClear(); S.fbBad = true; start(); });
+  }
+  fbRestore();
   var who = recall();
   if (who && who.cls && who.name) { S.cls = who.cls; S.name = who.name; return loadHome(); }
   $app.innerHTML = spinner();
   call('getApp').then(function (d) { S.roster = d.roster; S.cal = d.calendar || null; pickClass(); }).catch(function (e) { fail(e); });
 }
 function pickClass() {
-  var h = '<h1>English Explorers 🌟</h1>' + hint('اختر فصلك من الأزرار تحت.') + holidayBanner(S.cal) + '<p><b>Choose your class</b></p>';
+  var h = '<h1>English Explorers 🌟</h1>' + (S.fbBad ? '<div class="warn" dir="rtl" lang="ar">🔗 رابط ملاحظات المعلم غير صالح. اطلب رابطًا جديدًا من أ. كريم. يمكنك حل الواجب كالمعتاد.</div>' : '') + hint('اختر فصلك من الأزرار تحت.') + holidayBanner(S.cal) + '<p><b>Choose your class</b></p>';
   Object.keys(S.roster).forEach(function (c) { h += '<button class="big" data-c="' + esc(c) + '"><span class="em" aria-hidden="true">🏫</span><span dir="ltr">' + esc(c) + '</span></button>'; });
   $app.innerHTML = h; window.scrollTo(0, 0);
   [].forEach.call($app.querySelectorAll('[data-c]'), function (b) { b.onclick = function () { S.cls = b.dataset.c; pickName(); }; });
 }
 function pickName() {
   var h = '<button class="link" id="back">← Back · رجوع</button><h1 dir="ltr">' + esc(S.cls) + '</h1>' + hint('اضغط على اسمك.') + '<p><b>Tap your name</b></p>';
+  S.fbBad = false;
   S.roster[S.cls].forEach(function (n) { h += '<button class="big" data-n="' + esc(n) + '"><span class="em" aria-hidden="true">🙂</span><span dir="ltr">' + esc(n) + '</span></button>'; });
   $app.innerHTML = h; window.scrollTo(0, 0);
   document.getElementById('back').onclick = pickClass;
-  [].forEach.call($app.querySelectorAll('[data-n]'), function (b) { b.onclick = function () { S.name = b.dataset.n; remember(); loadHome(); }; });
+  [].forEach.call($app.querySelectorAll('[data-n]'), function (b) { b.onclick = function () { S.name = b.dataset.n; if (!fbOn()) fbClear(); remember(); loadHome(); }; });
 }
-function switchUser() { forget(); S.cls = S.name = null; start(); }
+function switchUser() { fbClear(); forget(); S.cls = S.name = null; start(); }
 
 /* ---------- home ---------- */
 function loadHome() {
   $app.innerHTML = spinner();
-  call('getApp', S.cls, S.name).then(function (d) { S.app = d; S.cal = d.calendar || null; home(); })
+  if (FB.key && !fbOn()) fbClear();
+  call('getApp', S.cls, S.name).then(function (d) { S.app = d; S.cal = d.calendar || null; FB.idx = []; home();
+    if (fbOn()) { var k = FB.key; call('getFeedbackIndex', k).then(function (ids) { if (fbOn() && FB.key === k) { FB.idx = ids || []; markTiles(); } }).catch(function () {}); } })
     .catch(function (e) { if (/Unknown student/i.test(String(e && e.message))) forget(); fail(e, loadHome); });
 }
 function badge(n) { return n >= 10 ? 'Star Explorer' : n >= 8 ? 'Super Effort' : n >= 6 ? 'English Explorer' : ''; }
@@ -213,7 +274,7 @@ function home() {
 
   var h = '<div class="top"><h1>Hi, <span dir="ltr">' + esc(a.name.split(' ')[0]) + '</span>! 👋</h1><span class="stars" aria-label="' + a.total + ' stars">⭐ ' + a.total + '</span></div>' +
     '<p class="mute"><span dir="ltr">' + esc(a.name) + ' · ' + esc(a.cls) + '</span> · <button class="link" id="sw">Not you? · لست أنت؟</button></p>' +
-    hint(tip) + holidayBanner(cal);
+    (S.fbBad ? '<div class="warn" dir="rtl" lang="ar">🔗 رابط ملاحظات المعلم غير صالح. اطلب رابطًا جديدًا من أ. كريم. يمكنك حل الواجب كالمعتاد.</div>' : '') + hint(tip) + (fbOn() ? '<div class="fbon" id="fbnote" dir="rtl" lang="ar">🔒 فُتح التطبيق برابط ولي الأمر الخاص، فتظهر ملاحظات المعلم لهذا الطالب فقط. تختفي عند الضغط على «لست أنت؟» أو إغلاق الصفحة.</div>' : '') + holidayBanner(cal);
 
   // Weeks: newest first, so the current week is at the top. Weeks without dates are shown in the calendar only.
   var weeks = a.weeks.slice().filter(function (w) {
@@ -234,10 +295,18 @@ function home() {
   });
   h += calendarCard(cal);
   h += '<div class="card mute" dir="rtl" lang="ar"><p class="ar">🕓 المهمة الجديدة تفتح الساعة ٤ العصر.</p><p class="ar">🐦 أرسل قبل الساعة ٨ مساءً لتحصل على نجمة «<bdi dir="ltr">Early Bird</bdi>».</p></div>';
-  $app.innerHTML = h;
+  $app.innerHTML = h; S.fbBad = false;
   document.getElementById('sw').onclick = switchUser;
   [].forEach.call($app.querySelectorAll('.day:not([disabled])'), function (b) { b.onclick = function () { openTask(b.dataset.d); }; });
+  if (fbOn()) markTiles();
   window.scrollTo(0, 0);
+}
+function markTiles() {
+  [].forEach.call($app.querySelectorAll('.day[data-d]'), function (b) {
+    if (FB.idx.indexOf(b.dataset.d) >= 0 && !b.querySelector('.fbtag')) { var t = document.createElement('span'); t.className = 'fbtag'; t.textContent = '💬'; t.title = 'Teacher feedback'; b.appendChild(t); }
+  });
+  var note = document.getElementById('fbnote');
+  if (note && FB.idx.length) note.innerHTML = '💬 <span dir="rtl" lang="ar">توجد ملاحظات من المعلم على المهام التي عليها 💬</span>';
 }
 function findDay(id) { var r = null; S.app.weeks.forEach(function (w) { w.days.forEach(function (d) { if (d.id === id) r = d; }); }); return r; }
 
@@ -275,6 +344,7 @@ function openTask(id) {
       '<button class="big" id="rec"><span class="em">🎙️</span> Record my voice</button><div id="vprev"></div>' + ar('إذا ما اشتغل التسجيل، أرسلوا التسجيل الصوتي لأ. كريم على الواتساب.', 'mute') + '</div>';
   });
   if (d.keyOpen && (t.model || t.fix || t.check)) h += '<div class="key"><b>✅ Answers</b>' + (t.model ? '<p>Possible answer: “' + esc(t.model) + '”</p>' : '') + (t.check ? '<p>Check: ' + esc(t.check) + '</p>' : '') + (t.fix ? '<p>🔁 Fix it: ' + esc(t.fix) + '</p>' : '') + '</div>';
+  h += '<div id="fb"></div>';
   h += '<div id="msg" aria-live="polite"></div>';
   h += '<div class="sendbar"><div class="in"><button class="big go" id="send"><span class="em">📤</span> Send my work · أرسل</button></div></div>';
   $app.innerHTML = h; window.scrollTo(0, 0);
@@ -307,6 +377,7 @@ function openTask(id) {
   var rec = document.getElementById('rec'); if (rec) rec.onclick = function () { toggleRec(rec); };
   document.getElementById('send').onclick = function () { send(false); };
   progress();
+  if (d.done) loadFeedback(id);
 }
 function cover(i) {
   var s = S.task.task.steps[i]; if (!Array.isArray(S.ans[i])) S.ans[i] = s.words.map(function () { return ''; });
@@ -402,6 +473,7 @@ function send(force) {
   });
 }
 window.addEventListener('offline', function () { var m = document.getElementById('msg'); if (m && !S.sending) m.innerHTML = '<div class="warn" dir="rtl" lang="ar">📶 انقطع الإنترنت. إجاباتك محفوظة، أرسل لما يرجع الاتصال.</div>'; });
+window.addEventListener('hashchange', function () { if (/[#&]k=/.test(location.hash) && !S.sending) start(); });
 start();
 </script>
 </body>
